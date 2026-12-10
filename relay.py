@@ -1,17 +1,24 @@
 import asyncio
 import json
 import websockets
+from websockets.http11 import Response
 
-# host_id -> host websocket
 hosts = {}
-# host_id -> set of viewer websockets
 viewers = {}
+
+
+async def process_request(connection, request):
+    # Let plain HTTP requests (like UptimeRobot) get a normal 200 response
+    # instead of falling through to the websocket handshake logic.
+    if "Upgrade" not in request.headers or request.headers.get("Upgrade", "").lower() != "websocket":
+        return connection.respond(200, "OK\n")
+    return None  # None = proceed with normal websocket handshake
+
 
 async def handler(websocket):
     role = None
     host_id = None
     try:
-        # First message must declare role: {"role": "host", "id": "..."} or {"role": "viewer", "id": "..."}
         first_msg = await websocket.recv()
         data = json.loads(first_msg)
         role = data.get("role")
@@ -27,7 +34,6 @@ async def handler(websocket):
             print(f"Host registered: {host_id}")
 
             async for message in websocket:
-                # Forward frames to all viewers of this host
                 dead = set()
                 for v in viewers.get(host_id, set()):
                     try:
@@ -46,7 +52,6 @@ async def handler(websocket):
             print(f"Viewer connected to host: {host_id}")
 
             async for message in websocket:
-                # Forward control commands to the host
                 host_ws = hosts.get(host_id)
                 if host_ws:
                     try:
@@ -67,7 +72,7 @@ async def handler(websocket):
 async def main():
     import os
     port = int(os.environ.get("PORT", 8765))
-    async with websockets.serve(handler, "0.0.0.0", port):
+    async with websockets.serve(handler, "0.0.0.0", port, process_request=process_request):
         print(f"Relay running on port {port}")
         await asyncio.Future()
 
